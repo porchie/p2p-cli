@@ -61,8 +61,44 @@ class PeerReg:
     def count(self):
         with self._lock:
             return len(self._peers)
-        
-        
+
+
+def handle_message(msg, client_ip, registry: PeerReg):
+    msg_t = msg.get("type","").upper()
+    
+    if msg_t == "REGISTER":
+        port = msg.get("port")
+        if not isinstance(port, int) or not (1 <= port <= 65535):
+            return {"status": "error", "message": "Invalid or missing 'port' field"}
+        ip = msg.get("ip", client_ip)
+        registry.register(ip, port)
+        return {
+            "status": "ok",
+            "message": f"Registered as {ip}:{port}. Reregister within {PEER_TTL}s.",
+            "ttl": PEER_TTL,
+        }
+
+    elif msg_t == "GET_PEER":
+        port = msg.get("port")
+        peers = registry.get(client_ip, port)
+        return {
+            "status":"ok",
+            "peers": peers,
+            "count": len(peers)
+        }
+    elif msg_t == "PING":
+        return {"status": "ok", "message": "pong"}
+    else:
+        return {
+            "status": "error",
+            "message": f"Unknown type '{msg_t}'."
+        }
+
+
+def handle_client(conn, addr, registry):
+    #make a thread for each client connecting, read 1 json msg, return 1 json msg, kill
+    return 0;
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--host")
