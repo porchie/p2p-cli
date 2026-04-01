@@ -26,17 +26,43 @@ class PeerReg:
         self._peers = {}
         self._lock = threading.Lock()
 
+
     def register(self, ip, port):
-        k = f"{ip}:{port}"
+        key = f"{ip}:{port}"
         with self._lock:
-            is_new = k not in self._peers
-            self._peers[k] = {"ip":ip, "port": port, "last_seen": time.time()}
+            is_new = key not in self._peers
+            self._peers[key] = {"ip":ip, "port": port, "last_seen": time.time()}
         if is_new:
             log.info(f"Registered   {key}  (total peers: {self.count()})")
         else:
             log.debug(f"Reregistered    {key}")
 
 
+    def get(self, x_ip=None, x_port=None):
+        with self._lock:
+            return [{"ip": peer["ip"], "port": peer["port"]}
+                for peer in self._peers.values()
+                if not (peer["ip"] == x_ip and peer["port"] == x_port)]
+        
+    
+    def evict(self):
+        cutoff = time.time() - PEER_TTL
+        evicted = []
+        with self._lock:
+            for key, peer in list(self._peers.items()):
+                if peer["last_seen"] < cutoff:
+                    evicted.append(key)
+                    del self._peers[key]
+        for key in evicted:
+            log.info(f"Evicted  {key}  (TTL expired)")
+        return len(evicted)
+
+    
+    def count(self):
+        with self._lock:
+            return len(self._peers)
+        
+        
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--host")
