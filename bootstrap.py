@@ -10,7 +10,7 @@ DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 6000
 PEER_TTL = 60
 BUF_SIZE = 2**12
-CLN_INT = 15
+EVC_INT = 15
 
 
 logging.basicConfig(
@@ -96,8 +96,95 @@ def handle_message(msg, client_ip, registry: PeerReg):
 
 
 def handle_client(conn, addr, registry):
-    #make a thread for each client connecting, read 1 json msg, return 1 json msg, kill
-    return 0;
+    client_ip = addr[0]
+    client_desc = f"{addr[0]}:{addr[1]}"
+    try:
+        conn.settimeout(10)  #prevent peers blocking thread if stalled
+
+        raw = b""
+        while True:
+            chunk = conn.recv(BUF_SIZE)
+            if not chunk:
+                break
+            raw += chunk
+            # newline terminated so we know when full msg
+            if b"\n" in raw:
+                break
+
+        if not raw.strip():
+            log.warning(f"Empty message from {client_desc}")
+            return
+
+
+        try:
+            msg = json.loads(raw.strip())
+        except json.JSONDecodeError as e:
+            log.warning(f"Bad JSON from {client_desc}: {e}")
+            response = {"status": "error", "message": "Malformed JSON"}
+            conn.sendall((json.dumps(response) + "\n").encode())
+            return
+
+        log.debug(f"<- {client_desc}  {msg}")
+
+        response = handle_message(msg, client_ip, registry)
+
+        log.debug(f"-> {client_desc}  {response}")
+        conn.sendall((json.dumps(response) + "\n").encode())
+
+    except socket.timeout:
+        log.warning(f"Timeout reading from {client_desc}")
+    except Exception as e:
+        log.error(f"Error handling {client_desc}: {e}")
+    finally:
+        conn.close()
+
+
+def eviction_loop(registry, stop_event):
+    log.info(f"Eviction thread started (interval={EVC_INT}s, TTL={PEER_TTL}s)")
+    while not stop_event.wait(EVC_INT):
+        evicted = registry.evict_stale()
+        if evicted:
+            log.info(f"Eviction: removed {evicted} stale peer(s). Active: {registry.count()}")
+
+
+def run_server(host, port):
+    registry   = PeerReg()
+    stop_event = threading.Event()
+
+    # Start the background cleanup thread
+    cleaner = threading.Thread(
+        target=eviction_loop, args=(registry, stop_event), daemon=True, name="evict"
+    )
+    cleaner.start()
+
+    server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server_sock.bind((host, port))
+    server_sock.listen(50)
+
+    log.info(f"Bootstrap server listening on {host}:{port}")
+
+    try:
+        while True:
+            try:
+                conn, addr = server_sock.accept()
+            except OSError:
+                break  # sigint probs
+
+            t = threading.Thread(
+                target=handle_client,
+                args=(conn, addr, registry),
+                daemon=True,
+                name=f"peer-{addr[0]}:{addr[1]}",
+            )
+            t.start()
+
+    except KeyboardInterrupt:
+        log.info("\nShutting down bootstrap server")
+    finally:
+        stop_event.set()
+        server_sock.close()
+        log.info("Bootstrap server stopped.")
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
