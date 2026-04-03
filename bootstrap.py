@@ -21,7 +21,7 @@ logging.basicConfig(
 log = logging.getLogger("bootstrap")
 
 
-class PeerReg:
+class BootPeerReg:
     def __init__(self):
         self._peers = {}
         self._lock = threading.Lock()
@@ -63,7 +63,7 @@ class PeerReg:
             return len(self._peers)
 
 
-def handle_message(msg, client_ip, registry: PeerReg):
+def handle_message(msg, client_ip, registry: BootPeerReg):
     msg_t = msg.get("type","").upper()
     
     if msg_t == "REGISTER":
@@ -78,7 +78,7 @@ def handle_message(msg, client_ip, registry: PeerReg):
             "ttl": PEER_TTL,
         }
 
-    elif msg_t == "GET_PEER":
+    elif msg_t == "GET_PEERS":
         port = msg.get("port")
         peers = registry.get(client_ip, port)
         return {
@@ -142,16 +142,16 @@ def handle_client(conn, addr, registry):
 def eviction_loop(registry, stop_event):
     log.info(f"Eviction thread started (interval={EVC_INT}s, TTL={PEER_TTL}s)")
     while not stop_event.wait(EVC_INT):
-        evicted = registry.evict_stale()
+        evicted = registry.evict()
         if evicted:
             log.info(f"Eviction: removed {evicted} stale peer(s). Active: {registry.count()}")
 
 
 def run_server(host, port):
-    registry   = PeerReg()
+    registry = BootPeerReg()
     stop_event = threading.Event()
 
-    # Start the background cleanup thread
+    # Start the background eviction thread
     cleaner = threading.Thread(
         target=eviction_loop, args=(registry, stop_event), daemon=True, name="evict"
     )
@@ -188,12 +188,12 @@ def run_server(host, port):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--host")
-    p.add_argument("--port")
-    p.add_argument("--ttl")
+    p.add_argument("--host", default=DEFAULT_HOST)
+    p.add_argument("--port",type=int, default=DEFAULT_PORT)
+    p.add_argument("--ttl",type=int, default=PEER_TTL)
     p.add_argument("--verbose", action="store_true")
     args = p.parse_args()
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
     PEER_TTL = args.ttl
-    
+    run_server(args.host, args.port)
