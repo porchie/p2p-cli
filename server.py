@@ -1,14 +1,14 @@
 """
-server.py — Peer Server (Incoming Connection Handler)
+server.py - Peer Server (Incoming Connection Handler)
 
 Every peer runs this alongside the CLI. It listens on a TCP port and
 handles requests from other peers:
 
-    PING          — health check / keep-alive
-    ANNOUNCE      — another peer telling us it exists
-    SEARCH        — query our local file index
-    REQUEST_CHUNK — send a specific chunk of a file
-    LIST_FILES    — dump our full file index
+    PING          - health check / keep-alive
+    ANNOUNCE      - another peer telling us it exists
+    SEARCH        - query our local file index
+    REQUEST_CHUNK - send a specific chunk of a file
+    LIST_FILES    - dump our full file index
 
 Wire protocol: one newline-terminated JSON object per message, one
 response per connection. Keep-alive / multiplexed sessions are NOT used
@@ -17,7 +17,7 @@ response per connection. Keep-alive / multiplexed sessions are NOT used
 Usage:
     from server import PeerServer
     srv = PeerServer(host="0.0.0.0", port=5001, registry=registry, file_manager=fm)
-    srv.start()   # non-blocking — spawns listener thread
+    srv.start()   # non-blocking - spawns listener thread
     ...
     srv.stop()
 """
@@ -114,7 +114,7 @@ def _handle_request_chunk(msg, ctx):
     chunk_data = file_manager.get_chunk(file_hash, chunk_index)
 
     if chunk_data is None:
-        log.warning(f"REQUEST_CHUNK: {file_hash[:12]}… chunk {chunk_index} — not found")
+        log.warning(f"REQUEST_CHUNK: {file_hash[:12]}… chunk {chunk_index} - not found")
         return {
             "status":  "error",
             "message": f"Chunk {chunk_index} of file {file_hash} not available",
