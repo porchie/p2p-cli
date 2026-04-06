@@ -4,6 +4,7 @@ import logging
 import socket
 import threading
 import time
+import sys
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional
@@ -435,3 +436,28 @@ class PeerClient:
             f"({_fmt_size(len(file_data))})"
         )
         return dest_path
+    
+#smoke test for
+if __name__ == "__main__":
+    logging.basicConfig(
+        format="%(asctime)s  %(levelname)-8s  %(name)s  %(message)s",
+        datefmt="%H:%M:%S",
+        level=logging.DEBUG,
+    )
+
+    # Just test send_message against a running bootstrap
+    host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
+    port = int(sys.argv[2]) if len(sys.argv) > 2 else 6000
+
+    print(f"\nTesting send_message against bootstrap at {host}:{port}\n")
+
+    try:
+        resp = send_message(host, port, {"type": "PING"})
+        print(f"PING ->{resp}")
+        resp = send_message(host, port, {"type": "REGISTER", "port": 5099})
+        print(f"REGISTER-> {resp}")
+        resp = send_message(host, port, {"type": "GET_PEERS", "port": 5099})
+        print(f"GET_PEERS -> {resp}")
+    except (ConnectionError, TimeoutError, ValueError) as e:
+        print(f"Error: {e}")
+        print("bootstrap.py not running (probably).")
