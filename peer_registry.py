@@ -66,21 +66,20 @@ class PeerRegistry:
             if key in self._peers:
                 self._peers[key]["verified"] = True
                 self._peers[key]["last_seen"] = time.time()
-
+                self._peers[key]["fail_count"] = 0
 
     def mark_failed(self, ip, port):
         key = _key(ip, port)
         with self._lock:
             peer = self._peers.get(key)
             if peer:
-                if not peer["verified"]:
-                    # never verified so drop
+                peer["verified"] = False
+                peer["fail_count"] = peer.get("fail_count", 0) + 1
+                if peer["fail_count"] >= 3:
                     del self._peers[key]
-                    log.info(f"Dropped unverified peer: {key}")
+                    log.info(f"Dropped peer after 3 failures: {key}")
                 else:
-                    # mark stale, once verified before
-                    peer["verified"] = False
-                    log.debug(f"Marked unreachable: {key}")
+                    log.debug(f"Marked unreachable ({peer['fail_count']}/3): {key}")
         self._save()
 
 

@@ -178,6 +178,7 @@ def _handle_connection(conn, addr, registry, file_manager):
         log.debug(f"<- {client_desc}  type={msg.get('type', '?')}")
 
         response = dispatch(msg, client_ip, registry, file_manager)
+        conn.settimeout(None)  # no timeout on send - chunk responses can be large
         conn.sendall(_encode(response))
         log.debug(f"-> {client_desc}  status={response.get('status')}")
 

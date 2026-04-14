@@ -215,46 +215,47 @@ class P2PCLI:
 
     def _cmd_help(self):
         print(self.HELP)
-
+ 
     def _cmd_search(self, query):
         if not query:
             print(_yellow("  Usage: search <query>"))
             return
-
+ 
         peers = self.registry.get_all()
         if not peers:
             print(_yellow("  No peers known yet. Try 'peers' to check your registry."))
             return
-
+ 
         print(f"\n  Searching {len(peers)} peer(s) for {_cyan(repr(query))} ...\n")
         results = self.client.search(query)
         self._last_results = results
-
+ 
         if not results:
             print(_yellow("  No results found.\n"))
             return
-
+ 
         print(_hr())
-        print(f"  {'#':<4}  {'File':<35}  {'Size':>8}  {'Chunks':>6}  Peer")
+        print(f"  {'#':<4}  {'File':<30}  {'Size':>8}  {'Chunks':>6}  {'Hash':<18}  Peer")
         print(_hr())
         for i, r in enumerate(results):
-            name = r.name if len(r.name) <= 35 else r.name[:32] + "..."
+            name = r.name if len(r.name) <= 30 else r.name[:27] + "..."
             print(
-                f"  {_bold(str(i+1)):<4}  {name:<35}  "
+                f"  {_bold(str(i+1)):<4}  {name:<30}  "
                 f"{_fmt_size(r.size):>8}  {r.chunk_count:>6}  "
+                f"{_dim(r.file_hash[:16] + '...'):<18}  "
                 f"{_dim(f'{r.ip}:{r.port}')}"
             )
         print(_hr())
         print(f"  {len(results)} result(s).  "
               f"Use {_cyan('download <#>')} to download.\n")
-
+ 
     def _cmd_download(self, arg):
         if not arg:
             print(_yellow("  Usage: download <result #>  or  download <file_hash>"))
             return
-
+ 
         result = None
-
+ 
         if arg.isdigit():
             idx = int(arg) - 1
             if not self._last_results:
@@ -275,7 +276,7 @@ class P2PCLI:
                               f"Be more specific."))
                 return
             result = matches[0]
-
+ 
         extra = [
             r for r in self._last_results
             if r.file_hash == result.file_hash and
@@ -283,21 +284,21 @@ class P2PCLI:
         ]
         if extra:
             print(_dim(f"  ({len(extra)} extra peer(s) available as fallback)"))
-
+ 
         print(f"\n  Downloading {_bold(result.name)}  "
               f"({_fmt_size(result.size)}, {result.chunk_count} chunks)\n")
-
+ 
         dest = self.client.download(
             result,
             dest_dir=str(self.file_manager.download_dir),
             extra_peers=[{"ip": r.ip, "port": r.port} for r in extra],
         )
-
+ 
         if dest:
             print(_green(f"\n  [ok] Saved to {dest}\n"))
         else:
             print(_red("\n  [fail] Download failed. Check peer.log for details.\n"))
-
+ 
     def _cmd_list(self):
         files = self.file_manager.list_files()
         if not files:
@@ -305,7 +306,7 @@ class P2PCLI:
                           f"Drop files into '{self.file_manager.shared_dir}' "
                           f"and run 'scan'.\n"))
             return
-
+ 
         print()
         print(_hr())
         print(f"  {'File':<40}  {'Size':>8}  {'Chunks':>6}  Hash")
@@ -319,16 +320,16 @@ class P2PCLI:
         print(_hr())
         print(f"  {len(files)} file(s) shared from "
               f"{_cyan(str(self.file_manager.shared_dir))}\n")
-
+ 
     def _cmd_peers(self):
         peers = self.registry.get_all()
         verified = self.registry.get_verified()
         verified_set = {(p["ip"], p["port"]) for p in verified}
-
+ 
         if not peers:
             print(_yellow("\n  No peers known yet.\n"))
             return
-
+ 
         print()
         print(_hr())
         print(f"  {'Address':<28}  Status")
@@ -340,7 +341,7 @@ class P2PCLI:
             print(f"  {addr:<28}  {status}")
         print(_hr())
         print(f"  {len(peers)} peer(s)  ({len(verified)} verified)\n")
-
+ 
     def _cmd_add(self, path):
         if not path:
             print(_yellow("  Usage: add <path>"))
@@ -356,12 +357,12 @@ class P2PCLI:
                          f"{entry['chunk_count']} chunks)\n"))
         else:
             print(_red("  Failed to add file. Check peer.log.\n"))
-
+ 
     def _cmd_scan(self):
         print("  Scanning...", end=" ", flush=True)
         n = self.file_manager.scan()
         print(_green(f"{n} new file(s) indexed  (total: {self.file_manager.count()})\n"))
-
+ 
 
 
 def _parse_args():

@@ -274,6 +274,9 @@ class PeerClient:
     def _heartbeat_loop(self, interval):
         while not self._heartbeat_stop.wait(interval):
             self._bootstrap.register()
+            peers = self._bootstrap.get_peers()
+            if peers:
+                self.registry.add_many(peers)
 
     def _announce_one(self, peer, msg):
         try:
