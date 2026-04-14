@@ -30,6 +30,8 @@ import time
 import hashlib
 from typing import Optional, Callable
 
+from file_manager import FileManager
+
 log = logging.getLogger("server")
 
 BUF_SIZE = 2**16   # 64 KB 
@@ -37,27 +39,6 @@ RECV_TIMEOUT  = 15
 MAX_MSG_BYTES = 1 * 1024 * 1024  # 1 MB 
 
 
-class _FileManagerStub:
-    """
-    Placeholder so server.py is fully runnable before file_manager.py exists.
-    Each method logs a clear TODO and returns a safe empty value.
-    """
-
-    def search(self, query: str) -> list[dict]:
-        log.warning("TODO: file_manager.search() not yet implemented")
-        return []
-
-    def get_chunk(self, file_hash: str, chunk_index: int) -> Optional[bytes]:
-        log.warning("TODO: file_manager.get_chunk() not yet implemented")
-        return None
-
-    def list_files(self) -> list[dict]:
-        log.warning("TODO: file_manager.list_files() not yet implemented")
-        return []
-
-    def chunk_count(self, file_hash: str) -> Optional[int]:
-        log.warning("TODO: file_manager.chunk_count() not yet implemented")
-        return None
 
 
 def _handle_ping(msg, ctx):
@@ -230,7 +211,7 @@ class PeerServer:
         self.host = host
         self.port = port
         self.registry = registry
-        self.file_manager = file_manager or _FileManagerStub()
+        self.file_manager = file_manager or FileManager()
         self._sock: Optional[socket.socket] = None
         self._thread: Optional[threading.Thread] = None
         self._running = False

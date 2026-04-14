@@ -311,7 +311,7 @@ class PeerClient:
         return {"ok": ok, "failed": failed}
     
 
-    def search(self, query, peers):
+    def search(self, query, peers=None):
         if peers is None:
             peers = self.registry.get_all()
 
@@ -414,27 +414,23 @@ class PeerClient:
             missing = result.chunk_count - len(chunks)
             log.error(f"Download incomplete: {missing} chunk(s) missing")
             return None
+        # delegate to file_manager: verifies hash, writes file, auto-indexes
+        if self.file_mgr is not None:
+            return self.file_mgr.save_file(
+                result.file_hash, chunks, result.name, result.chunk_count
+            )
+
+        # fallback: no file_manager attached
         file_data = b"".join(chunks[i] for i in range(result.chunk_count))
         actual_hash = hashlib.sha256(file_data).hexdigest()
         if actual_hash != result.file_hash:
-            log.error(
-                f"File integrity check FAILED for '{result.name}'\n"
-                f"  expected: {result.file_hash}\n"
-                f"  got:      {actual_hash}"
-            )
+            log.error(f"Integrity check FAILED for '{result.name}'")
             return None
-        log.info(f"Integrity check passed for '{result.name}'")
         os.makedirs(dest_dir, exist_ok=True)
-        dest_path = os.path.join(dest_dir, result.name)
-        dest_path = _safe_path(dest_path)
-
+        dest_path = _safe_path(os.path.join(dest_dir, result.name))
         with open(dest_path, "wb") as f:
             f.write(file_data)
-
-        log.info(
-            f"Saved '{result.name}' to {dest_path}  "
-            f"({_fmt_size(len(file_data))})"
-        )
+        log.info(f"Saved '{result.name}' to {dest_path} ({_fmt_size(len(file_data))})")
         return dest_path
     
 #smoke test for
@@ -461,4 +457,3 @@ if __name__ == "__main__":
     except (ConnectionError, TimeoutError, ValueError) as e:
         print(f"Error: {e}")
         print("bootstrap.py not running (probably).")
-
