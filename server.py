@@ -1,26 +1,3 @@
-"""
-server.py - Peer Server (Incoming Connection Handler)
-
-Every peer runs this alongside the CLI. It listens on a TCP port and
-handles requests from other peers:
-
-    PING          - health check / keep-alive
-    ANNOUNCE      - another peer telling us it exists
-    SEARCH        - query our local file index
-    REQUEST_CHUNK - send a specific chunk of a file
-    LIST_FILES    - dump our full file index
-
-Wire protocol: one newline-terminated JSON object per message, one
-response per connection. Keep-alive / multiplexed sessions are NOT used
-(one request -> one response -> close). Simple and stateless.
-
-Usage:
-    from server import PeerServer
-    srv = PeerServer(host="0.0.0.0", port=5001, registry=registry, file_manager=fm)
-    srv.start()   # non-blocking - spawns listener thread
-    ...
-    srv.stop()
-"""
 
 import json
 import logging
@@ -146,6 +123,7 @@ def dispatch(msg, client_ip, registry, file_manager) :
 def _handle_connection(conn, addr, registry, file_manager):
     client_ip   = addr[0]
     client_desc = f"{addr[0]}:{addr[1]}"
+    log.info(f"[thread] connection accepted from {client_desc}")
 
     try:
         conn.settimeout(RECV_TIMEOUT)
@@ -175,12 +153,12 @@ def _handle_connection(conn, addr, registry, file_manager):
             conn.sendall(_encode({"status": "error", "message": "Malformed JSON"}))
             return
 
-        log.debug(f"<- {client_desc}  type={msg.get('type', '?')}")
+        log.info(f"<- {client_desc}  type={msg.get('type', '?')}")
 
         response = dispatch(msg, client_ip, registry, file_manager)
         conn.settimeout(None)  # no timeout on send - chunk responses can be large
         conn.sendall(_encode(response))
-        log.debug(f"-> {client_desc}  status={response.get('status')}")
+        log.info(f"-> {client_desc}  status={response.get('status')}")
 
     except socket.timeout:
         log.warning(f"Recv timeout from {client_desc}")
