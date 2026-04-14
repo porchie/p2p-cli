@@ -180,7 +180,7 @@ def _search_one_peer(ip, port, query):
         resp = send_message(ip, port, {"type": "SEARCH", "query": query}, timeout=10)
         if resp.get("status") == "ok":
             results = resp.get("results", [])
-            log.debug(f"    {ip}:{port} → {len(results)} result(s)")
+            log.debug(f"    {ip}:{port} -> {len(results)} result(s)")
             return [SearchResult(ip, port, r) for r in results]
         else:
             log.debug(f"    {ip}:{port} search error: {resp.get('message')}")

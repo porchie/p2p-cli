@@ -61,7 +61,6 @@ class PeerRegistry:
         self._save()
 
     def mark_verified(self, ip, port):
-        """Call this after a successful outgoing connection to a peer."""
         key = _key(ip, port)
         with self._lock:
             if key in self._peers:
@@ -70,10 +69,6 @@ class PeerRegistry:
 
 
     def mark_failed(self, ip, port):
-        """
-        Call this when a connection attempt fails.
-        Marks as unverified; evicts if it has never been verified.
-        """
         key = _key(ip, port)
         with self._lock:
             peer = self._peers.get(key)
