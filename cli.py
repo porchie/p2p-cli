@@ -33,6 +33,22 @@ def _setup_logging(verbose, log_file="peer.log"):
 
 log = logging.getLogger("cli")
 
+# powershell likes to lie about being a tty ..... gotta use windows specific
+def _enable_ansi_windows():
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  
+        mode = ctypes.c_ulong()
+        kernel32.GetConsoleMode(handle, ctypes.byref(mode))
+        kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+    except Exception:
+        pass
+ 
+_enable_ansi_windows()
+
 def _c(text, code):
     if not sys.stdout.isatty():
         return text
