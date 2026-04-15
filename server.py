@@ -1,4 +1,3 @@
-
 import json
 import logging
 import socket
@@ -19,10 +18,31 @@ MAX_MSG_BYTES = 1 * 1024 * 1024  # 1 MB
 
 
 def _handle_ping(msg, ctx):
+    """Handle a ``PING`` message.
+
+    :param msg: Decoded message dict (unused beyond type dispatch).
+    :type msg: dict
+    :param ctx: Request context dict (unused for ping).
+    :type ctx: dict
+    :returns: ``{"status": "ok", "message": "pong", "ts": <timestamp>}``
+    :rtype: dict
+    """
     return {"status": "ok", "message": "pong", "ts": time.time()}
 
 
 def _handle_announce(msg, ctx):
+    """Handle an ``ANNOUNCE`` message, registering the sender as a verified peer.
+
+    :param msg: Decoded message dict.  Expected keys: ``"port"`` (required),
+        ``"ip"`` (optional; falls back to the connection's source IP).
+    :type msg: dict
+    :param ctx: Request context dict with keys ``"client_ip"`` and
+        ``"registry"``.
+    :type ctx: dict
+    :returns: Success response including the current peer count, or an error
+        response if ``"port"`` is missing or invalid.
+    :rtype: dict
+    """
     registry = ctx["registry"]
     ip = msg.get("ip") or ctx["client_ip"]
     port = msg.get("port")
@@ -38,6 +58,16 @@ def _handle_announce(msg, ctx):
 
 
 def _handle_search(msg, ctx):
+    """Handle a ``SEARCH`` message, querying the local file index.
+
+    :param msg: Decoded message dict.  Expected key: ``"query"`` (required).
+    :type msg: dict
+    :param ctx: Request context dict with key ``"file_manager"``.
+    :type ctx: dict
+    :returns: Response containing the query string and a list of matching
+        file metadata dicts, or an error if ``"query"`` is missing.
+    :rtype: dict
+    """
     query = msg.get("query", "").strip()
     if not query:
         return {"status": "error", "message": "Missing 'query' field"}
@@ -53,6 +83,15 @@ def _handle_search(msg, ctx):
 
 
 def _handle_list_files(msg, ctx):
+    """Handle a ``LIST_FILES`` message, returning all shared file metadata.
+
+    :param msg: Decoded message dict (no additional fields required).
+    :type msg: dict
+    :param ctx: Request context dict with key ``"file_manager"``.
+    :type ctx: dict
+    :returns: Response containing a list of public file metadata dicts.
+    :rtype: dict
+    """
     file_manager = ctx["file_manager"]
     files = file_manager.list_files()
     log.info(f"LIST_FILES -> {len(files)} file(s)")
@@ -60,6 +99,18 @@ def _handle_list_files(msg, ctx):
 
 
 def _handle_request_chunk(msg, ctx):
+    """Handle a ``REQUEST_CHUNK`` message, serving raw chunk bytes as hex.
+
+    :param msg: Decoded message dict.  Expected keys: ``"file_hash"``
+        (SHA256 hex digest) and ``"chunk_index"`` (non-negative int).
+    :type msg: dict
+    :param ctx: Request context dict with key ``"file_manager"``.
+    :type ctx: dict
+    :returns: Response containing the hex-encoded chunk data and its
+        SHA256 hash, or an error if the fields are invalid or the chunk
+        is not available.
+    :rtype: dict
+    """
     file_hash = msg.get("file_hash", "").strip()
     chunk_index = msg.get("chunk_index")
 
@@ -102,7 +153,22 @@ HANDLERS = {
 }
 
 
-def dispatch(msg, client_ip, registry, file_manager) :
+def dispatch(msg, client_ip, registry, file_manager):
+    """Invoke a handler for *msg*, returning its response dict.
+
+    :param msg: Decoded message dict.  Must contain a ``"type"`` key.
+    :type msg: dict
+    :param client_ip: Source IP of the connection, passed to handlers via
+        the context dict.
+    :type client_ip: str
+    :param registry: Shared peer registry instance.
+    :type registry: PeerRegistry
+    :param file_manager: file manager instance.
+    :type file_manager: FileManager
+    :returns: Handler response dict, always containing a ``"status"`` key.
+        Returns an error dict if the message type is unknown.
+    :rtype: dict
+    """
     msg_type = msg.get("type", "").upper()
     handler  = HANDLERS.get(msg_type)
     if not handler:
@@ -121,6 +187,17 @@ def dispatch(msg, client_ip, registry, file_manager) :
 
 
 def _handle_connection(conn, addr, registry, file_manager):
+    """Read one message from *conn*, dispatch it, and send the response.
+
+    :param conn: client socket.
+    :type conn: socket.socket
+    :param addr: ``(host, port)`` tuple.
+    :type addr: tuple
+    :param registry: Shared peer registry instance.
+    :type registry: PeerRegistry
+    :param file_manager: file manager instance.
+    :type file_manager: FileManager
+    """
     client_ip   = addr[0]
     client_desc = f"{addr[0]}:{addr[1]}"
     log.info(f"[thread] connection accepted from {client_desc}")
@@ -175,11 +252,21 @@ def _handle_connection(conn, addr, registry, file_manager):
 
 
 def _encode(obj):
+    """Serialise *obj* to a JSON byte string.
+
+    :param obj: Object to serialise.
+    :type obj: dict
+    :returns: JSON bytes ending with ``\\n``.
+    :rtype: bytes
+    """
     return (json.dumps(obj) + "\n").encode()
 
 
 
 class PeerServer:
+    """Server that accepts peer connections and dispatches their messages.
+    """
+
     def __init__(
         self,
         port,
@@ -187,6 +274,17 @@ class PeerServer:
         file_manager = None,
         host= "0.0.0.0"
     ):
+        """Initialise the server without starting it.
+
+        :param port: Port to listen on.
+        :type port: int
+        :param registry: Shared peer registry passed to every handler.
+        :type registry: PeerRegistry
+        :param file_manager: File manager passed to every handler.
+        :type file_manager: FileManager or None
+        :param host: Address to bind to.
+        :type host: str
+        """
         self.host = host
         self.port = port
         self.registry = registry
@@ -225,9 +323,15 @@ class PeerServer:
 
     @property
     def running(self):
+        """Whether the server accept loop is currently active.
+
+        :rtype: bool
+        """
         return self._running
 
     def _accept_loop(self):
+        """Accept incoming connections in a loop until the socket is closed.
+        """
         while self._running:
             try:
                 conn, addr = self._sock.accept()
@@ -255,14 +359,14 @@ if __name__ == "__main__":
 
     from peer_registry import PeerRegistry
     registry = PeerRegistry(persist_path=None)  
-    server   = PeerServer(port=port, registry=registry)
+    server = PeerServer(port=port, registry=registry)
     server.start()
 
-    print(f"\npeer server running on port {port}. cmds r:")
+    print(f"\npeer server running on port {port}.")
     print(f'  echo \'{{"type":"PING"}}\' | nc localhost {port}')
     print(f'  echo \'{{"type":"SEARCH","query":"test"}}\' | nc localhost {port}')
 
     try:
-        threading.Event().wait()   # block main thread forever
+        threading.Event().wait()  
     except KeyboardInterrupt:
         server.stop()

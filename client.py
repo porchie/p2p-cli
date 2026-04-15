@@ -17,14 +17,21 @@ RECV_TIMEOUT = 30   # seconds to wait for a response (chunks can be large)
 BUFFER_SIZE = 65536
 MAX_MSG_BYTES = 4 * 1024 * 1024   #4 MB
 SEARCH_WORKERS = 10   # parallel search threads
-DOWNLOAD_WORKERS = 4    # parallel chunk-fetch threads
+DOWNLOAD_WORKERS = 4    # parallel chunkfetch threads
 MAX_CHUNK_RETRIES = 3   # how many peers to try before giving up on a chunk
 
 class ChunkError(Exception):
-    """Chunk failed integrity checks"""
+    """Raised when a chunk cannot be fetched or fails its integrity check."""
 
 
-def _fmt_size(n: int) -> str:
+def _fmt_size(n):
+    """Format a byte count as a human-readable string.
+
+    :param n: Size in bytes.
+    :type n: int
+    :returns: Formatted string.
+    :rtype: str
+    """
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024:
             return f"{n:.1f} {unit}"
@@ -33,6 +40,13 @@ def _fmt_size(n: int) -> str:
 
 
 def _safe_path(path):
+    """Return a non-colliding file path by appending a counter if needed.
+
+    :param path: Desired destination path.
+    :type path: str
+    :returns: A path that does not currently exist on disk.
+    :rtype: str
+    """
     if not os.path.exists(path):
         return path
     base, ext = os.path.splitext(path)
@@ -44,6 +58,23 @@ def _safe_path(path):
         counter += 1
 
 def send_message(host, port, msg, timeout=RECV_TIMEOUT):
+    """Send a newline delimited JSON message to a peer and return the response.
+
+    :param host: Target hostname or IP address.
+    :type host: str
+    :param port: Target TCP port.
+    :type port: int
+    :param msg: Message dict to serialise and send.
+    :type msg: dict
+    :param timeout: Seconds to wait for the full response.
+    :type timeout: int or float
+    :returns: Decoded JSON response from the peer.
+    :rtype: dict
+    :raises ConnectionError: If the TCP connection cannot be established.
+    :raises TimeoutError: If the peer does not respond within *timeout* seconds.
+    :raises ValueError: If the response exceeds :data:`MAX_MSG_BYTES`, is
+        empty, or cannot be decoded as JSON.
+    """
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.settimeout(CONNECT_TIMEOUT)
@@ -79,9 +110,22 @@ def send_message(host, port, msg, timeout=RECV_TIMEOUT):
 
 
 class BootClient:
-    
+    """Client for the bootstrap server.
+    """
     
     def __init__(self, host, port, my_port, my_ip=None):
+        """Initialise a bootstrap client.
+
+        :param host: Hostname or IP of the bootstrap server.
+        :type host: str
+        :param port: Port of the bootstrap server.
+        :type port: int
+        :param my_port: Listening port of this peer.
+        :type my_port: int
+        :param my_ip: Explicit IP to advertise to the bootstrap server, or
+            ``None`` to let the server infer it from the connection.
+        :type my_ip: str or None
+        """
         self.host = host
         self.port = port
         self.my_port = my_port
@@ -89,6 +133,12 @@ class BootClient:
 
 
     def register(self):
+        """Register this peer with the bootstrap server.
+
+        :returns: ``True`` if the server acknowledged the registration,
+            ``False`` otherwise.
+        :rtype: bool
+        """
         msg = {"type": "REGISTER", "port": self.my_port}
         if self.my_ip:
             msg["ip"] = self.my_ip
@@ -106,6 +156,12 @@ class BootClient:
             return False
 
     def get_peers(self):
+        """Fetch the list of known peers from the bootstrap server.
+
+        :returns: List of ``{"ip": str, "port": int}`` dicts, or an
+            empty list on failure.
+        :rtype: list[dict]
+        """
         msg = {"type": "GET_PEERS", "port": self.my_port}
         try:
             resp = send_message(self.host, self.port, msg, timeout=10)
@@ -121,9 +177,18 @@ class BootClient:
             return []
 
 class SearchResult:
-    
+    """Value object representing a single file result from a peer search."""
 
     def __init__(self, ip, port, metadata):
+        """Construct a search result.
+
+        :param ip: IP address of the peer that owns the file.
+        :type ip: str
+        :param port: Port of the peer that owns the file.
+        :type port: int
+        :param metadata: File metadata dict as returned by the peer.
+        :type metadata: dict
+        """
         self.ip = ip
         self.port = port
         self.name = metadata.get("name", "unknown")
@@ -140,9 +205,19 @@ class SearchResult:
     
 
 class DownloadProgress:
-    """purely for cli clarity"""
+    """Progress tracker for a chunked file download.
+
+    Intended purely for CLI display clarity.
+    """
 
     def __init__(self, total_chunks, file_name):
+        """Initialise progress for a new download.
+
+        :param total_chunks: Total number of chunks that must be fetched.
+        :type total_chunks: int
+        :param file_name: Display name of the file being downloaded.
+        :type file_name: str
+        """
         self.total_chunks = total_chunks
         self.file_name = file_name
         self.done_chunks = 0
@@ -151,17 +226,23 @@ class DownloadProgress:
 
 
     def record_success(self):
+        """Increment the count of successfully fetched chunks."""
         with self._lock:
             self.done_chunks += 1
     
 
     def record_failure(self):
+        """Increment the count of chunks that could not be retrieved."""
         with self._lock:
             self.failed_chunks += 1
 
     
     @property
     def percent(self):
+        """Completion percentage as a float between 0.0 and 100.0.
+
+        :rtype: float
+        """
         with self._lock:
             if self.total_chunks == 0:
                 return 0.0
@@ -176,6 +257,18 @@ class DownloadProgress:
 
 
 def _search_one_peer(ip, port, query):
+    """Send a ``SEARCH`` request to a single peer and return its results.
+
+    :param ip: Peer IP address.
+    :type ip: str
+    :param port: Peer port.
+    :type port: int
+    :param query: Search query string.
+    :type query: str
+    :returns: List of :class:`SearchResult` objects from this peer, or an
+        empty list if the peer is unreachable or returns an error.
+    :rtype: list[SearchResult]
+    """
     try:
         resp = send_message(ip, port, {"type": "SEARCH", "query": query}, timeout=10)
         if resp.get("status") == "ok":
@@ -191,6 +284,22 @@ def _search_one_peer(ip, port, query):
     
 
 def _fetch_chunk(ip, port, file_hash, chunk_idx):
+    """Request a single chunk from a peer and verify its integrity.
+
+    :param ip: Peer IP address.
+    :type ip: str
+    :param port: Peer port.
+    :type port: int
+    :param file_hash: SHA256 hex digest of the file
+    :type file_hash: str
+    :param chunk_idx: 0 based index of the chunk to fetch.
+    :type chunk_idx: int
+    :returns: Raw bytes of the chunk.
+    :rtype: bytes
+    :raises ChunkError: If the network request fails, the peer refuses the
+        chunk, the payload cannot be decoded, or the SHA256 integrity
+        check fails.
+    """
     msg = {
         "type":        "REQUEST_CHUNK",
         "file_hash":   file_hash,
@@ -221,7 +330,7 @@ def _fetch_chunk(ip, port, file_hash, chunk_idx):
 
 
 class PeerClient:
-
+    """P2P client: search, download, announce, and heartbeat."""
 
     def __init__(
         self,
@@ -230,9 +339,27 @@ class PeerClient:
         my_ip = None,
         progress_callback = None,
     ):
-        self.registry  = registry
-        self.file_mgr  = file_manager
-        self.my_port   = my_port
+        """Initialise the peer client.
+
+        :param bootstrap_host: Hostname or IP of the bootstrap server.
+        :type bootstrap_host: str
+        :param bootstrap_port: Port of the bootstrap server.
+        :type bootstrap_port: int
+        :param my_port: TCP port this peer is listening on.
+        :type my_port: int
+        :param registry: Shared peer registry instance.
+        :type registry: PeerRegistry
+        :param file_manager: File Manager used to save downloads.
+        :type file_manager: FileManager or None
+        :param my_ip: Explicit IP to advertise, or ``None`` to let the
+            bootstrap server infer it.
+        :type my_ip: str or None
+        :param progress_callback: Callable to track chunk download progress.
+        :type progress_callback: callable or None
+        """
+        self.registry = registry
+        self.file_mgr = file_manager
+        self.my_port = my_port
         self.progress_callback = progress_callback
 
         self._bootstrap = BootClient(
@@ -242,9 +369,15 @@ class PeerClient:
             my_ip=my_ip,
         )
         self._heartbeat_thread: Optional[threading.Thread] = None
-        self._heartbeat_stop   = threading.Event()
+        self._heartbeat_stop = threading.Event()
     
     def register_with_bootstrap(self):
+        """Register with the bootstrap server and seed registry.
+
+        :returns: ``True`` if registration was acknowledged, ``False`` if the
+            bootstrap server was unreachable.
+        :rtype: bool
+        """
         ok = self._bootstrap.register()
         peers = self._bootstrap.get_peers()
         if peers:
@@ -254,6 +387,11 @@ class PeerClient:
     
 
     def start_heartbeat(self, interval=30):
+        """Start a background thread that reregisters with the bootstrap periodically.
+
+        :param interval: Seconds between re-registration attempts.
+        :type interval: int
+        """
         if self._heartbeat_thread and self._heartbeat_thread.is_alive():
             return
         self._heartbeat_stop.clear()
@@ -268,10 +406,16 @@ class PeerClient:
 
     
     def stop_heartbeat(self):
+        """Signal the heartbeat thread to stop"""
         self._heartbeat_stop.set()
 
 
     def _heartbeat_loop(self, interval):
+        """Reregister and refresh peers on each tick.
+
+        :param interval: Seconds to sleep between iterations.
+        :type interval: int
+        """
         while not self._heartbeat_stop.wait(interval):
             self._bootstrap.register()
             peers = self._bootstrap.get_peers()
@@ -279,6 +423,16 @@ class PeerClient:
                 self.registry.add_many(peers)
 
     def _announce_one(self, peer, msg):
+        """Send an ``ANNOUNCE`` message to a single peer and update its registry status.
+
+        :param peer: ip and port of peer.
+        :type peer: dict
+        :param msg: The announce message to send.
+        :type msg: dict
+        :returns: ``True`` if the peer responded with ``"ok"``, ``False``
+            otherwise.
+        :rtype: bool
+        """
         try:
             resp = send_message(peer["ip"], peer["port"], msg, timeout=5)
             if resp.get("status") == "ok":
@@ -291,6 +445,11 @@ class PeerClient:
 
 
     def announce_to_peers(self):
+        """Broadcast an ``ANNOUNCE`` message to all known peers in parallel.
+
+        :returns: Dict with ``"ok"`` and ``"failed"`` counts.
+        :rtype: dict
+        """
         peers = self.registry.get_all()
         if not peers:
             log.info("No peers to announce to yet")
@@ -315,6 +474,17 @@ class PeerClient:
     
 
     def search(self, query, peers=None):
+        """Search all known peers for files matching *query*.
+
+        :param query: Search string to broadcast.
+        :type query: str
+        :param peers: Explicit list of peer dicts to query, or ``None`` to
+            use all peers in the registry.
+        :type peers: list[dict] or None
+        :returns: Deduped, name-sorted list of :class:`SearchResult`
+            objects.
+        :rtype: list[SearchResult]
+        """
         if peers is None:
             peers = self.registry.get_all()
 
@@ -350,8 +520,26 @@ class PeerClient:
         log.info(f"Search '{query}' -> {len(unique)} unique result(s)")
         return unique
 
-    def _fetch_with_fallback(self, idx,peer_pool,
+    def _fetch_with_fallback(self, idx, peer_pool,
     result, chunks, lock, progress):
+        """Fetch chunk *idx* trying each peer in *peer_pool* up to :data:`MAX_CHUNK_RETRIES` times.
+
+        :param idx: 0 based chunk index to fetch.
+        :type idx: int
+        :param peer_pool: Ordered list of ``(ip, port)`` tuples to try.
+        :type peer_pool: list[tuple]
+        :param result: The :class:`SearchResult` describing the file.
+        :type result: SearchResult
+        :param chunks: Shared dict mapping chunk index to raw bytes.
+        :type chunks: dict
+        :param lock: Lock protecting *chunks*.
+        :type lock: threading.Lock
+        :param progress: Progress tracker to update on success or failure.
+        :type progress: DownloadProgress
+        :returns: ``True`` if the chunk was fetched successfully, ``False``
+            if all peers and retries were exhausted.
+        :rtype: bool
+        """
         for ip, port in peer_pool:
             for attempt in range(MAX_CHUNK_RETRIES):
                 try:
@@ -372,8 +560,20 @@ class PeerClient:
         return False
     
     def download(self, result, dest_dir, extra_peers):
+        """Download a file described by *result*, fetching chunks in parallel.
+
+        :param result: Search result describing the file to download.
+        :type result: SearchResult
+        :param dest_dir: Directory to save the file to.
+        :type dest_dir: str
+        :param extra_peers: Additional peers that hold the same file
+        :type extra_peers: list[dict]
+        :returns: Absolute path to the saved file, or ``None`` if the
+            download failed.
+        :rtype: str or None
+        """
         if result.chunk_count == 0:
-            log.error("Download: chunk_count is 0 - metadata is probs wrong")
+            log.error("Download: chunk_count is 0 - metadata is probably wrong")
             return None
 
         peer_pool = [(result.ip, result.port)]
@@ -424,6 +624,7 @@ class PeerClient:
             )
 
         # fallback: no file_manager attached
+        # unneeded now that file manager isn't broken
         file_data = b"".join(chunks[i] for i in range(result.chunk_count))
         actual_hash = hashlib.sha256(file_data).hexdigest()
         if actual_hash != result.file_hash:

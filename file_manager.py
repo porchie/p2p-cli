@@ -16,6 +16,8 @@ DEFAULT_CHUNK_SIZE = 512 * 1024
 
 
 class FileManager:
+    """Manages the shared file index and all chunk I/O for a peer.
+    """
 
     def __init__(
         self,
@@ -24,6 +26,20 @@ class FileManager:
         chunk_size = DEFAULT_CHUNK_SIZE,
         index_path = "file_index.json",
     ):
+        """Initialise the file manager and load any existing index from disk.
+
+        Creates *shared_dir* and *download_dir* if they do not already exist.
+
+        :param shared_dir: Directory whose contents are shared with peers.
+        :type shared_dir: str
+        :param download_dir: Directory where completed downloads are saved.
+        :type download_dir: str
+        :param chunk_size: Size of each chunk in bytes when splitting files.
+        :type chunk_size: int
+        :param index_path: Path to the JSON persistence file, or ``None``
+            to disable persistence.
+        :type index_path: str or None
+        """
         self.shared_dir = Path(shared_dir)
         self.download_dir = Path(download_dir)
         self.chunk_size = chunk_size
@@ -36,7 +52,15 @@ class FileManager:
 
 
     def scan(self):
+        """Scan *shared_dir* recursively and update the index.
 
+        New files are added; index entries whose backing file no longer
+        exists are removed.  The index is persisted to disk if any new
+        entries were added.
+
+        :returns: Number of newly indexed files.
+        :rtype: int
+        """
         found_hashes: set[str] = set()
         new_count = 0
 
@@ -70,6 +94,14 @@ class FileManager:
         return new_count
 
     def add_file(self, path):
+        """Add a single file to the index.
+
+        :param path: Filesystem path to the file.
+        :type path: str or Path
+        :returns: The index entry dict on success, or ``None`` on
+            failure.
+        :rtype: dict or None
+        """
         p = Path(path)
         if not p.is_file():
             log.error(f"add_file: {path} is not a file")
@@ -86,10 +118,25 @@ class FileManager:
             return None
 
     def list_files(self):
+        """Return metadata for all indexed files.
+
+        :returns: List of entry dicts.
+        :rtype: list[dict]
+        """
         with self._lock:
             return [_public_entry(e) for e in self._index.values()]
 
     def search(self, query):
+        """Search the index for files whose name or hash matches *query*.
+
+        Matching is case-insensitive substring on the filename and
+        prefix-match on the hash.  Results are sorted by filename.
+
+        :param query: Search string.
+        :type query: str
+        :returns: List of matching public entry dicts, sorted by name.
+        :rtype: list[dict]
+        """
         q = query.strip().lower()
         with self._lock:
             results = [
@@ -100,6 +147,15 @@ class FileManager:
         return results
 
     def get_chunk(self, file_hash, chunk_index):
+        """Read and return a single chunk from a shared file.
+
+        :param file_hash: SHA256 hex digest identifying the file.
+        :type file_hash: str
+        :param chunk_index: 0 based index of the chunk to read.
+        :type chunk_index: int
+        :returns: Raw bytes of the chunk, or ``None`` if the operation fails
+        :rtype: bytes or None
+        """
         with self._lock:
             entry = self._index.get(file_hash)
         if entry is None:
@@ -122,17 +178,42 @@ class FileManager:
             return None
 
     def chunk_count(self, file_hash):
+        """Return the number of chunks for a given file hash.
+
+        :param file_hash: SHA256 hex digest identifying the file.
+        :type file_hash: str
+        :returns: Chunk count, or ``None`` if the hash is not in the index.
+        :rtype: int or None
+        """
         with self._lock:
             entry = self._index.get(file_hash)
         return entry["chunk_count"] if entry else None
 
     def count(self):
+        """Return the number of files currently in the index.
+
+        :returns: Index size.
+        :rtype: int
+        """
         with self._lock:
             return len(self._index)
 
     def save_file(
         self, file_hash, chunks, file_name,
         chunk_count):
+        """Assemble, verify, write, and auto-index a downloaded file.
+
+        :param file_hash: Expected SHA256 hex digest of the complete file.
+        :type file_hash: str
+        :param chunks: Dict mapping 0 based chunk index to raw bytes.
+        :type chunks: dict[int, bytes]
+        :param file_name: Filename to use when writing to disk.
+        :type file_name: str
+        :param chunk_count: Total number of expected chunks.
+        :type chunk_count: int
+        :returns: Absolute path to the saved file, or ``None`` on failure.
+        :rtype: str or None
+        """
         missing = [i for i in range(chunk_count) if i not in chunks]
         if missing:
             log.error(f"save_file: missing chunks {missing[:10]}")
@@ -162,6 +243,13 @@ class FileManager:
 
     @staticmethod
     def hash_file(path):
+        """Compute the SHA256 hex digest of a file using 1 MB read blocks.
+
+        :param path: Path to the file.
+        :type path: str or Path
+        :returns: hex digest string.
+        :rtype: str
+        """
         h = hashlib.sha256()
         with open(path, "rb") as f:
             while chunk := f.read(1024 * 1024):
@@ -170,23 +258,66 @@ class FileManager:
 
     @staticmethod
     def hash_chunk(data):
+        """Compute the SHA256 hex digest of a chunk.
+
+        :param data: Raw chunk bytes.
+        :type data: bytes
+        :returns: hex digest string.
+        :rtype: str
+        """
         return hashlib.sha256(data).hexdigest()
 
     @staticmethod
     def verify_chunk(data, expected_hash):
+        """Return whether *data* matches *expected_hash*.
+
+        :param data: Raw chunk bytes to verify.
+        :type data: bytes
+        :param expected_hash: Expected SHA256 hex digest.
+        :type expected_hash: str
+        :returns: ``True`` if the digest matches, ``False`` otherwise.
+        :rtype: bool
+        """
         return hashlib.sha256(data).hexdigest() == expected_hash
 
     @staticmethod
     def verify_file(path, expected_hash):
+        """Return whether the file at *path* matches *expected_hash*.
+
+        :param path: Path to the file to verify.
+        :type path: str or Path
+        :param expected_hash: Expected SHA256 hex digest.
+        :type expected_hash: str
+        :returns: ``True`` if the digest matches, ``False`` otherwise.
+        :rtype: bool
+        """
         return FileManager.hash_file(path) == expected_hash
 
 
     def _index_file(self, path):
+        """Hash *path* and build a full index entry for it.
+
+        :param path: Path to the file to index.
+        :type path: Path
+        :returns: Index entry dict.
+        :rtype: dict
+        """
         file_hash = self.hash_file(path)
         size = path.stat().st_size
         return self._build_entry(path, size, file_hash)
 
     def _build_entry(self, path, data_or_size=None, file_hash = ""):
+        """Build an index entry dict from a path, size or bytes, and hash.
+
+        :param path: Path of the file.
+        :type path: Path
+        :param data_or_size: File content, byte count, or ``None``.
+        :type data_or_size: bytes, int, or None
+        :param file_hash: SHA256 hex digest of the file.
+        :type file_hash: str
+        :returns: Index entry dict.
+        :rtype: dict
+        """
         if isinstance(data_or_size, bytes):
             size = len(data_or_size)
         elif isinstance(data_or_size, int):
@@ -206,6 +337,8 @@ class FileManager:
 
 
     def _save_index(self):
+        """Serialise the current index to the JSON persistence file.
+        """
         if not self._index_path:
             return
         try:
@@ -217,6 +350,8 @@ class FileManager:
             log.warning(f"Could not save index: {e}")
 
     def _load_index(self):
+        """Load index entries from the JSON persistence file, if it exists.
+        """
         if not self._index_path or not self._index_path.exists():
             return
         try:
@@ -232,10 +367,24 @@ class FileManager:
 
 
 def _public_entry(e):
+    """Return a copy of index entry *e* with the ``"path"`` key removed.
+
+    :param e: Internal index entry dict.
+    :type e: dict
+    :returns: Entry dict safe to send to remote peers (not exposing local path).
+    :rtype: dict
+    """
     return {k: v for k, v in e.items() if k != "path"}
 
 
 def _fmt_size(n):
+    """Format a byte count as a human-readable string.
+
+    :param n: Size in bytes.
+    :type n: int or float
+    :returns: Formatted string.
+    :rtype: str
+    """
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024:
             return f"{n:.1f} {unit}"
@@ -244,6 +393,13 @@ def _fmt_size(n):
 
 
 def _safe_path(path):
+    """Return a non-colliding file path by appending a counter if needed.
+
+    :param path: Desired destination path.
+    :type path: str
+    :returns: A path that does not currently exist on disk.
+    :rtype: str
+    """
     if not path.exists():
         return path
     base, ext = path.stem, path.suffix
@@ -278,22 +434,22 @@ if __name__ == "__main__":
     )
 
     f1 = shared / "hello.txt"
-    f1.write_bytes(b"Hello P2P World! " * 200)   # ~3.4 KB -> 4 chunks at 1 KB
+    f1.write_bytes(b"Hello P2P World! " * 200)  
     f2 = shared / "data.bin"
-    f2.write_bytes(os.urandom(5000))              # 5 KB -> 5 chunks
+    f2.write_bytes(os.urandom(5000))              
 
-    print("---- Test 1: scan ----")
+    print("scan")
     new = fm.scan()
     print(f"  indexed {new} new file(s), total={fm.count()}")
     assert fm.count() == 2
 
-    print("\n---- Test 2: list_files ----")
+    print("\nlist_files-")
     files = fm.list_files()
     for f in files:
         print(f"  {f['name']}  chunks={f['chunk_count']}  size={f['size']}")
     assert all("path" not in f for f in files), "path must not leak to peers"
 
-    print("\n---- Test 3: search ----")
+    print("\nsearch")
     results = fm.search("hello")
     print(f"  'hello' -> {[r['name'] for r in results]}")
     assert len(results) == 1 and results[0]["name"] == "hello.txt"
@@ -302,7 +458,7 @@ if __name__ == "__main__":
     print(f"  'DATA' -> {[r['name'] for r in results]}")
     assert len(results) == 1
 
-    print("\n---- Test 4: get_chunk + verify ----")
+    print("\nget_chunk + verify")
     entry = files[0]
     all_chunks = {}
     for i in range(entry["chunk_count"]):
@@ -311,20 +467,18 @@ if __name__ == "__main__":
         chunk_hash = FileManager.hash_chunk(chunk)
         assert FileManager.verify_chunk(chunk, chunk_hash)
         all_chunks[i] = chunk
-    # Reassemble and verify whole file
     reassembled = b"".join(all_chunks[i] for i in range(entry["chunk_count"]))
     assert FileManager.verify_file(
         shared / entry["name"], entry["hash"]
     ), "whole-file hash mismatch after reassembly"
     print(f"  All {entry['chunk_count']} chunks verified for '{entry['name']}'")
 
-    print("\n---- Test 5: out-of-range chunk ----")
+    print("oor chunk")
     bad = fm.get_chunk(entry["hash"], 9999)
     assert bad is None
     print("  returned None ")
 
-    print("\n---- Test 6: save_file (simulated download) ----")
-    # Pretend we downloaded data.bin from a peer
+    print("\nsave_file")
     target = [f for f in files if f["name"] == "data.bin"][0]
     down_chunks = {
         i: fm.get_chunk(target["hash"], i)
@@ -338,14 +492,14 @@ if __name__ == "__main__":
     assert FileManager.verify_file(saved, target["hash"])
     print(f"  Saved and verified: {saved}")
 
-    print("\n---- Test 7: save_file with corrupted chunk ----")
+    print("\nbad chunk")
     bad_chunks = dict(down_chunks)
     bad_chunks[0] = b"CORRUPTED DATA!!"
     result = fm.save_file(target["hash"], bad_chunks, "bad.bin", target["chunk_count"])
     assert result is None
     print("  Correctly rejected corrupted file")
 
-    print("\n---- Test 8: index persistence ----")
+    print("\npersist")
     idx_path = tmp / "index.json"
     fm2 = FileManager(str(shared), str(downloads), chunk_size=1024,
                       index_path=str(idx_path))
@@ -357,4 +511,4 @@ if __name__ == "__main__":
     assert fm3.count() >= 2
 
     shutil.rmtree(tmp)
-    print("\nAll tests passed")
+    print("\nAll tests passed (yay)")

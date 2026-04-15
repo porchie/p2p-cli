@@ -1,4 +1,3 @@
-
 import argparse
 import logging
 import os
@@ -8,14 +7,22 @@ import threading
 import time
 from peer_registry import PeerRegistry
 from file_manager  import FileManager
-from server        import PeerServer
-from client        import PeerClient, SearchResult
+from server import PeerServer
+from client import PeerClient, SearchResult
 
 
 
 def _setup_logging(verbose, log_file="peer.log"):
+    """Configure root logger with a file handler and a console handler.
+
+    :param verbose: When ``True`` the log level is set to ``DEBUG``;
+        otherwise ``INFO`` is used.
+    :type verbose: bool
+    :param log_file: Path to the log file.
+    :type log_file: str
+    """
     level = logging.DEBUG if verbose else logging.INFO
-    fmt   = "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"
+    fmt = "%(asctime)s  %(levelname)-8s  %(name)s  %(message)s"
 
     file_handler = logging.FileHandler(log_file)
     file_handler.setFormatter(logging.Formatter(fmt, datefmt="%H:%M:%S"))
@@ -33,8 +40,10 @@ def _setup_logging(verbose, log_file="peer.log"):
 
 log = logging.getLogger("cli")
 
-# powershell likes to lie about being a tty ..... gotta use windows specific
 def _enable_ansi_windows():
+    """Enable ANSI escape-code processing on Windows consoles.
+       Specifically because Powershell likes to lie about being a TTY.
+    """
     if os.name != "nt":
         return
     try:
@@ -50,6 +59,15 @@ def _enable_ansi_windows():
 _enable_ansi_windows()
 
 def _c(text, code):
+    """Wrap *text* in an ANSI escape sequence if stdout is a TTY.
+
+    :param text: The string to colour.
+    :type text: str
+    :param code: ANSI SGR parameter string 
+    :type code: str
+    :returns: The escaped string, or *text* unchanged if not a TTY.
+    :rtype: str
+    """
     if not sys.stdout.isatty():
         return text
     return f"\033[{code}m{text}\033[0m"
@@ -64,6 +82,13 @@ def _dim(t):    return _c(t, "2")
 
 
 def _fmt_size(n):
+    """Format a byte count as a human-readable string.
+
+    :param n: Size in bytes.
+    :type n: int or float
+    :returns: Formatted string.
+    :rtype: str
+    """
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024:
             return f"{n:.1f} {unit}"
@@ -72,10 +97,24 @@ def _fmt_size(n):
 
 
 def _hr(char="-", width=60):
+    """Return a horizontal rule string that is dimmed.
+
+    :param char: Character to repeat.
+    :type char: str
+    :param width: Total number of characters.
+    :type width: int
+    :returns: A dimmed string of *width* of *char*.
+    :rtype: str
+    """
     return _dim(char * width)
 
 
 def _make_progress_callback():
+    """Create a callback that prints a live progress bar for chunk downloads.
+
+    :returns: A callable that accepts a progress object.
+    :rtype: callable
+    """
     last_print = [0.0]
 
     def callback(progress):
@@ -100,6 +139,9 @@ def _make_progress_callback():
 
 
 class P2PCLI:
+    """Interactive REPL for a P2P file-sharing peer.
+    """
+
     HELP = textwrap.dedent("""
     P2P File Sharing
     -----------------------------------------------------------
@@ -116,6 +158,25 @@ class P2PCLI:
 
     def __init__(self, port, bootstrap_host, bootstrap_port,
                  shared_dir, download_dir, chunk_size, my_ip, index_path):
+        """Initialise the peer's required components.
+
+        :param port: TCP port this peer will listen on.
+        :type port: int
+        :param bootstrap_host: Hostname or IP of the bootstrap server.
+        :type bootstrap_host: str
+        :param bootstrap_port: Port of the bootstrap server.
+        :type bootstrap_port: int
+        :param shared_dir: Directory whose contents are shared with peers.
+        :type shared_dir: str
+        :param download_dir: Directory where downloaded files are saved.
+        :type download_dir: str
+        :param chunk_size: Size of each file chunk in bytes.
+        :type chunk_size: int
+        :param my_ip: IP to advertise.
+        :type my_ip: str or None
+        :param index_path: Path to the persistent file index JSON file.
+        :type index_path: str
+        """
         self.port  = port
         self._last_results = []
 
@@ -146,23 +207,25 @@ class P2PCLI:
 
 
     def start(self):
-        print(_bold("\n  Starting P2P peer...\n"))
+        """Scan files, start the server, register with bootstrap, and print the banner.
+        """
+        print(_bold("\n  Starting P2P peer.\n"))
 
         print(f"  Scanning {self.file_manager.shared_dir} ...", end=" ", flush=True)
         n = self.file_manager.scan()
         print(_green(f"{n} file(s) indexed"))
 
-        print(f"  Starting server on port {self.port} ...", end=" ", flush=True)
+        print(f"  Starting server on port {self.port}", end=" ", flush=True)
         self.server.start()
         print(_green("ok"))
 
-        print("  Connecting to bootstrap ...", end=" ", flush=True)
+        print("  Connecting to bootstrap.", end=" ", flush=True)
         ok = self.client.register_with_bootstrap()
         if ok:
             peer_count = self.registry.count()
             print(_green(f"ok  ({peer_count} peer(s) known)"))
         else:
-            print(_yellow("bootstrap unreachable - running in local mode"))
+            print(_yellow("bootstrap unreachable"))
 
         self.client.start_heartbeat(interval=30)
 
@@ -172,21 +235,25 @@ class P2PCLI:
 
         print(_bold(f"\n  Sharing:   {self.file_manager.shared_dir}"))
         print(_bold(f"  Downloads: {self.file_manager.download_dir}"))
-        print(_bold(f"  Log file:  peer.log"))
         print(f"\n  Type {_cyan('help')} for available commands.\n")
 
     def _announce_background(self):
+        """Announce this peer to known peers after a short delay.
+        """
         time.sleep(0.5)   # let startup messages print first
         self.client.announce_to_peers()
 
     def stop(self):
-        print("\n  Shutting down...")
+        """Stop the heartbeat and server, then print a goodbye message."""
+        print("\n  Shutting down")
         self.client.stop_heartbeat()
         self.server.stop()
         print("  Goodbye.\n")
 
 
     def run(self):
+        """Start the peer and enter the command REPL.
+        """
         self.start()
         while True:
             try:
@@ -230,9 +297,18 @@ class P2PCLI:
 
 
     def _cmd_help(self):
+        """Print the :attr:`HELP` string."""
         print(self.HELP)
  
     def _cmd_search(self, query):
+        """Search all known peers for files matching *query* and display results.
+
+        Results are stored in :attr:`_last_results` so that
+        :meth:`_cmd_download` can reference them by index.
+
+        :param query: Search string to broadcast to peers.
+        :type query: str
+        """
         if not query:
             print(_yellow("  Usage: search <query>"))
             return
@@ -266,6 +342,14 @@ class P2PCLI:
               f"Use {_cyan('download <#>')} to download.\n")
  
     def _cmd_download(self, arg):
+        """Download a file from the last search results.
+
+        *arg* may be a result number (1 based!) or a file-hash prefix.
+        If multiple peers share the same hash they are used as fallbacks.
+
+        :param arg: Result index or hash prefix.
+        :type arg: str
+        """
         if not arg:
             print(_yellow("  Usage: download <result #>  or  download <file_hash>"))
             return
@@ -288,7 +372,7 @@ class P2PCLI:
                 print(_red(f"  No result with hash starting '{arg}' in last search."))
                 return
             if len(matches) > 1:
-                print(_yellow(f"  Ambiguous hash prefix - {len(matches)} matches. "
+                print(_yellow(f"  Ambiguous hash prefix, there are {len(matches)} matches. "
                               f"Be more specific."))
                 return
             result = matches[0]
@@ -313,9 +397,10 @@ class P2PCLI:
         if dest:
             print(_green(f"\n  [ok] Saved to {dest}\n"))
         else:
-            print(_red("\n  [fail] Download failed. Check peer.log for details.\n"))
+            print(_red("\n  [fail] Download failed. Check log for details.\n"))
  
     def _cmd_list(self):
+        """Print a table of all locally shared files."""
         files = self.file_manager.list_files()
         if not files:
             print(_yellow(f"\n  No files indexed yet. "
@@ -338,6 +423,7 @@ class P2PCLI:
               f"{_cyan(str(self.file_manager.shared_dir))}\n")
  
     def _cmd_peers(self):
+        """Print a table of all known peers, indicating which are verified."""
         peers = self.registry.get_all()
         verified = self.registry.get_verified()
         verified_set = {(p["ip"], p["port"]) for p in verified}
@@ -359,6 +445,11 @@ class P2PCLI:
         print(f"  {len(peers)} peer(s)  ({len(verified)} verified)\n")
  
     def _cmd_add(self, path):
+        """Add a single file to the shared index.
+
+        :param path: Filesystem path to the file.
+        :type path: str
+        """
         if not path:
             print(_yellow("  Usage: add <path>"))
             return
@@ -375,6 +466,7 @@ class P2PCLI:
             print(_red("  Failed to add file. Check peer.log.\n"))
  
     def _cmd_scan(self):
+        """Scan the shared directory and print how many new files were indexed."""
         print("  Scanning...", end=" ", flush=True)
         n = self.file_manager.scan()
         print(_green(f"{n} new file(s) indexed  (total: {self.file_manager.count()})\n"))
@@ -382,6 +474,11 @@ class P2PCLI:
 
 
 def _parse_args():
+    """Parse command-line arguments.
+
+    :returns: Parsed arguments.
+    :rtype: argparse.Namespace
+    """
     p = argparse.ArgumentParser(
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
